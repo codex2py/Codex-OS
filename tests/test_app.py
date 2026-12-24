@@ -11,14 +11,26 @@ import sys
 from PySide6.QtCore import QTimer
 import codex_os.app as app
 
+windows = []
+
 class ClosingWindow(app.MainWindow):
     def __init__(self, database_path, log_path):
         super().__init__(database_path, log_path)
-        QTimer.singleShot(100, self.close)
+        self.was_visible = False
+
+        def close_after_check():
+            self.was_visible = self.isVisible()
+            self.close()
+
+        windows.append(self)
+        QTimer.singleShot(100, close_after_check)
 
 app.MainWindow = ClosingWindow
 sys.argv = ["codex-os"]
-raise SystemExit(app.main())
+exit_code = app.main()
+assert exit_code == 0
+assert windows[0].was_visible
+raise SystemExit(exit_code)
 """
     environment = os.environ.copy()
     environment["CODEX_OS_DATA_DIR"] = str(tmp_path)

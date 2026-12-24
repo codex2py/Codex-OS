@@ -15,7 +15,7 @@ From the project directory, create and activate a virtual environment, then
 install the application and its test dependencies:
 
 ```powershell
-py -3.12 -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
