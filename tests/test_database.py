@@ -6,7 +6,7 @@ from codex_os.database import AppSetting, create_session_factory, initialize_dat
 
 
 def test_database_initializes_and_persists_settings(tmp_path: Path) -> None:
-    database_path = tmp_path / "nested" / "codex-os.sqlite3"
+    database_path = tmp_path / "nested folder" / "codex os.sqlite3"
     engine = initialize_database(database_path)
     session_factory = create_session_factory(engine)
 
@@ -14,10 +14,14 @@ def test_database_initializes_and_persists_settings(tmp_path: Path) -> None:
         session.add(AppSetting(key="theme", value="dark"))
         session.commit()
 
-    with session_factory() as session:
+    engine.dispose()
+    reopened_engine = initialize_database(database_path)
+    reopened_session_factory = create_session_factory(reopened_engine)
+
+    with reopened_session_factory() as session:
         setting = session.scalar(select(AppSetting).where(AppSetting.key == "theme"))
 
-    engine.dispose()
+    reopened_engine.dispose()
 
     assert database_path.is_file()
     assert setting is not None

@@ -19,3 +19,14 @@ def test_settings_read_environment(monkeypatch, tmp_path: Path) -> None:
     assert settings.data_dir == tmp_path
     assert settings.log_level == "DEBUG"
 
+
+def test_settings_resolve_windows_default_from_environment(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("CODEX_OS_DATA_DIR", raising=False)
+
+    settings = Settings()
+
+    assert settings.data_dir == tmp_path / "CodexOS"
+

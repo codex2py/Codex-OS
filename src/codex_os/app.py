@@ -17,11 +17,11 @@ def main() -> int:
     logger.info("Starting Codex OS")
     engine = initialize_database(settings.database_path)
 
-    application = QApplication(sys.argv)
-    application.setApplicationName("Codex OS")
-    window = MainWindow(settings.database_path, settings.log_dir / "codex-os.log")
-    window.show()
     try:
+        application = QApplication(sys.argv)
+        application.setApplicationName("Codex OS")
+        window = MainWindow(settings.database_path, settings.log_dir / "codex-os.log")
+        window.show()
         exit_code = application.exec()
         logger.info("Codex OS exited with code %s", exit_code)
         return exit_code
