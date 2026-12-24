@@ -21,9 +21,11 @@ def main() -> int:
     application.setApplicationName("Codex OS")
     window = MainWindow(settings.database_path, settings.log_dir / "codex-os.log")
     window.show()
-    exit_code = application.exec()
-
-    engine.dispose()
-    logger.info("Codex OS exited with code %s", exit_code)
-    return exit_code
+    try:
+        exit_code = application.exec()
+        logger.info("Codex OS exited with code %s", exit_code)
+        return exit_code
+    finally:
+        engine.dispose()
+        logging.shutdown()
 
