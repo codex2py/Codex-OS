@@ -1,46 +1,91 @@
 # Codex OS
 
-Codex OS is a local-first Windows desktop assistant. This initial foundation
-provides the native application shell, validated configuration, local SQLite
-storage, and file-based application logging.
+Codex OS is a multi-platform personal AI operations platform. The primary
+product is a responsive web application backed by FastAPI and a shared account
+database.
+
+## Current implementation
+
+- React, TypeScript, Vite and plain CSS frontend.
+- FastAPI backend with account registration, login, logout and session APIs.
+- SQLAlchemy models with SQLite development support and PostgreSQL-ready configuration.
+- Account-owned conversations, messages, tasks and activity.
+- Responsive Overview and AI Assistant workspaces.
+- PWA manifest and service-worker shell.
+- Minimal Tauri 2 configuration for a future shared Windows shell.
+- Hosted tool-registry infrastructure for future central AI agent execution.
+
+The assistant UI stores real account messages. It does not claim live AI
+reasoning or tool execution until an AI provider and central agent are implemented.
+Gmail, browser research, job, funding and social integrations are not implemented.
 
 ## Requirements
 
-- Windows 10 or later
-- Python 3.12 or later
+- Windows 10 or later for Tauri packaging.
+- Python 3.12 or later.
+- Node.js 20 or later.
+- Rust and the Tauri prerequisites only for desktop packaging.
 
-## Setup
-
-From the project directory, create and activate a virtual environment, then
-install the application and its test dependencies:
+## Python setup
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-```
-
-If PowerShell blocks script activation, run the environment's Python directly:
-
-```powershell
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m codex_os
 ```
 
-## Run
+Copy `.env.example` to `.env` and replace development secrets before deployment.
+The default local database is SQLite. Set `CODEX_OS_DATABASE_URL` to a PostgreSQL
+connection string for production.
+
+## Run backend
 
 ```powershell
-python -m codex_os
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The application stores its database and logs under `%LOCALAPPDATA%\CodexOS`
-by default. Set `CODEX_OS_DATA_DIR` to choose another data directory and
-`CODEX_OS_LOG_LEVEL` to set the logging level.
+Health endpoint:
 
-Run the foundation tests with:
+```text
+http://127.0.0.1:8000/health
+```
+
+API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+## Run frontend
 
 ```powershell
-python -m pytest
+cd frontend
+npm install
+npm run dev
 ```
 
+Open `http://localhost:5173`.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+cd frontend
+npm test
+npm run build
+npm audit
+```
+
+## Tauri desktop
+
+The Tauri 2 configuration and Rust launcher exist in `src-tauri/`, but Rust is
+not required for web development. Desktop packaging is not complete until Rust
+and platform prerequisites are installed and `npm run tauri build` is verified
+on Windows.
+
+## Repository structure
+
+- `backend/`: FastAPI application, account models and hosted APIs.
+- `frontend/`: shared React web/PWA application.
+- `src-tauri/`: Tauri 2 Windows shell configuration.
+- `MIGRATION_PLAN.md`: legacy removal and implementation status.

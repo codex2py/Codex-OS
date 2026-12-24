@@ -7,5 +7,14 @@ build/
 dist/
 .env
 *.sqlite3
+*.db
 logs/
+node_modules/
+dist/
+frontend/dist/
+src-tauri/target/
+src-tauri/gen/
+*.tsbuildinfo
+.env.*
+!.env.example
 

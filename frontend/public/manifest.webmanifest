@@ -1,0 +1,17 @@
+{
+  "name": "Codex OS",
+  "short_name": "Codex",
+  "description": "A personal AI operations platform",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0c0e",
+  "theme_color": "#0b0c0e",
+  "icons": [
+    {
+      "src": "/codex-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

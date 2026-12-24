@@ -1,0 +1,1 @@
+"""Hosted tool registry infrastructure."""
