@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./codex_os.db"
     jwt_secret: str = "change-this-local-development-secret"
     jwt_expire_minutes: int = 60
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     cookie_secure: bool = False
 
     @property
