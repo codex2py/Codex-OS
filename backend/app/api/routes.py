@@ -1,8 +1,12 @@
+import asyncio
+import json
 import secrets
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
 import jwt
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,11 +23,24 @@ from backend.app.auth import (
     verify_password,
 )
 from backend.app.core.config import get_settings
-from backend.app.db import get_db
-from backend.app.models import Activity, Conversation, Message, Task, User, UserSession
+from backend.app.db import SessionLocal, get_db
+from backend.app.models import (
+    Activity,
+    AgentExecution,
+    ApprovalRequest,
+    Conversation,
+    ExecutionEvent,
+    Message,
+    Task,
+    User,
+    UserSession,
+)
 from backend.app.schemas import (
+    ApprovalDecision,
     ConversationCreate,
     ConversationResponse,
+    ExecutionCreate,
+    ExecutionResponse,
     LoginRequest,
     MessageCreate,
     MessageResponse,
@@ -217,11 +234,7 @@ def add_message(
     if conversation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.content))
-    db.add(Message(
-        conversation_id=conversation.id,
-        role="assistant",
-        content="The AI execution provider is not configured yet. Your message was saved.",
-    ))
+    conversation.updated_at = datetime.now(UTC)
     db.add(Activity(
         user_id=user.id,
         kind="conversation",
@@ -251,3 +264,207 @@ def create_task(
     db.commit()
     db.refresh(task)
     return task
+
+
+@router.post(
+    "/conversations/{conversation_id}/executions",
+    response_model=ExecutionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_execution(
+    conversation_id: str,
+    payload: ExecutionCreate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conversation = db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    active_runs = db.scalar(
+        select(func.count(AgentExecution.id)).where(
+            AgentExecution.user_id == user.id,
+            AgentExecution.status.in_(
+                ["queued", "planning", "executing", "awaiting_approval"]
+            ),
+        )
+    ) or 0
+    if active_runs >= 2:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="This account already has two active assistant executions",
+        )
+    execution = AgentExecution(
+        user_id=user.id,
+        conversation_id=conversation.id,
+        prompt=payload.prompt,
+        status="queued",
+    )
+    db.add(execution)
+    db.add(Message(conversation_id=conversation.id, role="user", content=payload.prompt))
+    if conversation.title == "New conversation":
+        conversation.title = payload.prompt[:80]
+    conversation.updated_at = datetime.now(UTC)
+    db.flush()
+    db.add(
+        ExecutionEvent(
+            execution_id=execution.id,
+            kind="status",
+            data={"status": "queued"},
+        )
+    )
+    db.commit()
+    db.refresh(execution)
+    request.app.state.agent_manager.start(execution.id)
+    return execution
+
+
+def _owned_execution(db: Session, execution_id: str, user_id: str) -> AgentExecution:
+    execution = db.scalar(
+        select(AgentExecution).where(
+            AgentExecution.id == execution_id,
+            AgentExecution.user_id == user_id,
+        )
+    )
+    if execution is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    return execution
+
+
+@router.get("/executions/{execution_id}", response_model=ExecutionResponse)
+def get_execution(
+    execution_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _owned_execution(db, execution_id, user.id)
+
+
+@router.get(
+    "/conversations/{conversation_id}/executions",
+    response_model=list[ExecutionResponse],
+)
+def list_executions(
+    conversation_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conversation = db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    return db.scalars(
+        select(AgentExecution)
+        .where(AgentExecution.conversation_id == conversation.id)
+        .order_by(AgentExecution.created_at.desc())
+        .limit(25)
+    ).all()
+
+
+@router.get("/executions/{execution_id}/events")
+async def execution_events(
+    execution_id: str,
+    request: Request,
+    after: int = 0,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _owned_execution(db, execution_id, user.id)
+    if after == 0:
+        try:
+            after = int(request.headers.get("last-event-id", "0"))
+        except ValueError:
+            after = 0
+
+    async def stream() -> AsyncIterator[str]:
+        cursor = max(after, 0)
+        last_heartbeat = asyncio.get_running_loop().time()
+        while not await request.is_disconnected():
+            with SessionLocal() as event_db:
+                events = event_db.scalars(
+                    select(ExecutionEvent)
+                    .where(
+                        ExecutionEvent.execution_id == execution_id,
+                        ExecutionEvent.id > cursor,
+                    )
+                    .order_by(ExecutionEvent.id)
+                    .limit(100)
+                ).all()
+                execution = event_db.get(AgentExecution, execution_id)
+                current_status = execution.status if execution else "failed"
+            for event in events:
+                cursor = event.id
+                yield (
+                    f"id: {event.id}\nevent: {event.kind}\ndata: "
+                    f"{json.dumps(event.data, ensure_ascii=False, default=str)}\n\n"
+                )
+            if current_status in {"completed", "failed", "cancelled"} and not events:
+                break
+            now = asyncio.get_running_loop().time()
+            if now - last_heartbeat >= 15:
+                yield ": keep-alive\n\n"
+                last_heartbeat = now
+            await asyncio.sleep(0.35)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/executions/{execution_id}/cancel", response_model=ExecutionResponse)
+async def cancel_execution(
+    execution_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    execution = _owned_execution(db, execution_id, user.id)
+    if execution.status in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Execution is already finished")
+    await request.app.state.agent_manager.cancel(execution_id)
+    db.refresh(execution)
+    return execution
+
+
+@router.post("/executions/{execution_id}/approvals/{approval_id}")
+def decide_approval(
+    execution_id: str,
+    approval_id: str,
+    payload: ApprovalDecision,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    execution = _owned_execution(db, execution_id, user.id)
+    if execution.status != "awaiting_approval":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Execution is not awaiting approval")
+    approval = db.scalar(
+        select(ApprovalRequest).where(
+            ApprovalRequest.id == approval_id,
+            ApprovalRequest.execution_id == execution.id,
+            ApprovalRequest.status == "pending",
+        )
+    )
+    if approval is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Approval request not found")
+    approval.status = payload.decision
+    approval.decided_at = datetime.now(UTC)
+    db.add(
+        ExecutionEvent(
+            execution_id=execution.id,
+            kind="approval_decided",
+            data={"approval_id": approval.id, "decision": payload.decision},
+        )
+    )
+    db.commit()
+    return {"id": approval.id, "status": approval.status}

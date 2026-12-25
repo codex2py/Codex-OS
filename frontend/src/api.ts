@@ -45,12 +45,84 @@ export const api = {
   createConversation: (title: string) =>
     request<Conversation>("/conversations", { method: "POST", body: JSON.stringify({ title }) }),
   messages: (id: string) => request<Message[]>(`/conversations/${id}/messages`),
-  sendMessage: (id: string, content: string) =>
-    request<Message[]>(`/conversations/${id}/messages`, {
+  startExecution: (conversationId: string, prompt: string) =>
+    request<Execution>(
+      `/conversations/${encodeURIComponent(conversationId)}/executions`,
+      {
       method: "POST",
-      body: JSON.stringify({ content }),
+        body: JSON.stringify({ prompt }),
+      },
+    ),
+  executions: (conversationId: string) =>
+    request<Execution[]>(
+      `/conversations/${encodeURIComponent(conversationId)}/executions`,
+    ),
+  execution: (id: string) =>
+    request<Execution>(`/executions/${encodeURIComponent(id)}`),
+  cancelExecution: (id: string) =>
+    request<Execution>(`/executions/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
     }),
+  decideApproval: (executionId: string, approvalId: string, decision: "approved" | "denied") =>
+    request<{ id: string; status: string }>(
+      `/executions/${encodeURIComponent(executionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { method: "POST", body: JSON.stringify({ decision }) },
+    ),
 };
+
+export interface Execution {
+  id: string;
+  conversation_id: string;
+  status: "queued" | "planning" | "executing" | "completed" | "failed" | "cancelled" | "awaiting_approval";
+  prompt: string;
+  plan: Array<{ description: string }> | null;
+  error: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ExecutionEvent {
+  id?: string;
+  type: string;
+  data: Record<string, unknown>;
+}
+
+export function streamExecution(
+  executionId: string,
+  onEvent: (event: ExecutionEvent) => void,
+  onDisconnect: () => void,
+): () => void {
+  const source = new EventSource(
+    `${API_BASE}/executions/${encodeURIComponent(executionId)}/events`,
+    { withCredentials: true },
+  );
+  const eventTypes = [
+    "status",
+    "plan",
+    "token",
+    "tool_start",
+    "tool_result",
+    "approval_required",
+    "approval_decided",
+    "complete",
+    "execution_error",
+  ];
+  for (const type of eventTypes) {
+    source.addEventListener(type, (event) => {
+      const message = event as MessageEvent<string>;
+      const parsed = JSON.parse(message.data) as Record<string, unknown>;
+      onEvent({ id: message.lastEventId, type, data: parsed });
+      if (type === "complete" || type === "execution_error" || parsed.status === "cancelled") {
+        source.close();
+      }
+    });
+  }
+  source.onerror = onDisconnect;
+  return () => source.close();
+}
 
 export interface User {
   id: string;

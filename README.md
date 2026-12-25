@@ -11,13 +11,17 @@ database.
 - SQLAlchemy models with SQLite development support and PostgreSQL-ready configuration.
 - Account-owned conversations, messages, tasks and activity.
 - Responsive Overview and AI Assistant workspaces.
+- OpenAI-backed execution planning, streamed responses, bounded registered-tool calls, usage tracking and persistent execution history.
+- Owner-scoped task tools and public-web search/page extraction through configurable Tavily and Playwright integrations.
+- Authenticated execution progress, cancellation and approval gates for tools marked as consequential.
 - PWA manifest and service-worker shell.
 - Minimal Tauri 2 configuration for a future shared Windows shell.
-- Hosted tool-registry infrastructure for future central AI agent execution.
 
-The assistant UI stores real account messages. It does not claim live AI
-reasoning or tool execution until an AI provider and central agent are implemented.
-Gmail, browser research, job, funding and social integrations are not implemented.
+Set `CODEX_OS_OPENAI_API_KEY` to enable real assistant executions. Set
+`CODEX_OS_TAVILY_API_KEY` to enable `browser.search`; browser page opening and
+text extraction use locally installed Playwright Chromium. Without the OpenAI
+key, executions fail explicitly rather than returning simulated responses.
+Gmail, job, funding and social integrations are not implemented.
 
 ## Requirements
 
@@ -32,6 +36,7 @@ Gmail, browser research, job, funding and social integrations are not implemente
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m playwright install chromium
 ```
 
 Copy `.env.example` to `.env` for local development. The default local database

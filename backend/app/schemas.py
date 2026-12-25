@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -62,3 +63,27 @@ class TaskResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+class ExecutionCreate(BaseModel):
+    prompt: str = Field(min_length=1, max_length=10000)
+
+
+class ExecutionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    conversation_id: str
+    status: str
+    prompt: str
+    plan: list[dict] | None
+    error: str | None
+    prompt_tokens: int
+    completion_tokens: int
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class ApprovalDecision(BaseModel):
+    decision: Literal["approved", "denied"]

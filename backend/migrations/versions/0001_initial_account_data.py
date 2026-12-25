@@ -101,3 +101,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("login_attempts")
     op.drop_table("user_sessions")
+    op.drop_table("messages")
+    op.drop_table("conversations")
+    op.drop_table("tasks")
+    op.drop_table("activities")
+    op.drop_table("users")

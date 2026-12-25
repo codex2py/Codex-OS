@@ -66,6 +66,9 @@ def test_rate_limit_and_expiration_values_must_be_positive():
     with pytest.raises(ValidationError, match="must be positive"):
         Settings(_env_file=None, login_max_attempts=0)
 
+    with pytest.raises(ValidationError, match="safe maximums"):
+        Settings(_env_file=None, agent_max_turns=13)
+
 
 def test_settings_read_environment_variables(monkeypatch):
     monkeypatch.setenv("CODEX_OS_ENVIRONMENT", "development")

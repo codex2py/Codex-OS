@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     cookie_secure: bool | None = None
     login_max_attempts: int = 5
     login_window_minutes: int = 15
+    openai_api_key: SecretStr | None = None
+    openai_model: str = "gpt-4.1-mini"
+    tavily_api_key: SecretStr | None = None
+    agent_max_turns: int = 8
+    agent_max_tool_calls: int = 12
+    agent_max_output_tokens: int = 1200
+    agent_timeout_seconds: int = 90
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -38,6 +45,21 @@ class Settings(BaseSettings):
             raise ValueError("JWT expiration must be positive")
         if self.login_max_attempts <= 0 or self.login_window_minutes <= 0:
             raise ValueError("Login rate-limit settings must be positive")
+        limits = (
+            self.agent_max_turns,
+            self.agent_max_tool_calls,
+            self.agent_max_output_tokens,
+            self.agent_timeout_seconds,
+        )
+        if min(limits) <= 0:
+            raise ValueError("Agent execution limits must be positive")
+        if (
+            self.agent_max_turns > 12
+            or self.agent_max_tool_calls > 24
+            or self.agent_max_output_tokens > 4000
+            or self.agent_timeout_seconds > 300
+        ):
+            raise ValueError("Agent execution limits exceed safe maximums")
         if self.environment == "production":
             if self.jwt_secret is None or len(self.jwt_secret.get_secret_value().strip()) < 32:
                 raise ValueError("Production requires CODEX_OS_JWT_SECRET with at least 32 characters")

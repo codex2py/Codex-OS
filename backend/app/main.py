@@ -6,19 +6,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from backend.app.agent import AgentManager, AgentService
 from backend.app.api.routes import router
 from backend.app.auth import COOKIE_NAME, CSRF_COOKIE_NAME
 from backend.app.core.config import get_settings
-from backend.app.db import engine
+from backend.app.db import SessionLocal, engine
 
 settings = get_settings()
 
 
 @asynccontextmanager
-async def lifespan(_application: FastAPI):
+async def lifespan(application: FastAPI):
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
-    yield
+    application.state.agent_manager.recover_interrupted()
+    try:
+        yield
+    finally:
+        await application.state.agent_manager.shutdown()
 
 
 app = FastAPI(
@@ -26,6 +31,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.state.agent_manager = AgentManager(AgentService(SessionLocal))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
