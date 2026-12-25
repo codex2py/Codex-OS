@@ -1,17 +1,26 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import secrets
+from datetime import UTC, datetime
+
+import jwt
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.auth import (
     COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    DUMMY_PASSWORD_HASH,
     create_session_token,
     get_current_user,
     hash_password,
+    is_login_limited,
+    record_login_attempt,
     verify_password,
 )
-from backend.app.db import get_db
 from backend.app.core.config import get_settings
-from backend.app.models import Activity, Conversation, Message, Task, User
+from backend.app.db import get_db
+from backend.app.models import Activity, Conversation, Message, Task, User, UserSession
 from backend.app.schemas import (
     ConversationCreate,
     ConversationResponse,
@@ -27,6 +36,30 @@ from backend.app.schemas import (
 router = APIRouter()
 
 
+def _set_session_cookies(response: Response, token: str) -> None:
+    settings = get_settings()
+    secure = settings.secure_cookies
+    max_age = settings.jwt_expire_minutes * 60
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=max_age,
+        httponly=True,
+        secure=secure,
+        samesite="strict",
+        path="/",
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        secrets.token_urlsafe(32),
+        max_age=max_age,
+        httponly=False,
+        secure=secure,
+        samesite="strict",
+        path="/",
+    )
+
+
 @router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, response: Response, db: Session = Depends(get_db)):
     existing = db.scalar(select(User).where(User.email == str(payload.email).lower()))
@@ -38,38 +71,65 @@ def register(payload: UserCreate, response: Response, db: Session = Depends(get_
         display_name=payload.display_name,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
     db.refresh(user)
-    response.set_cookie(
-        COOKIE_NAME,
-        create_session_token(user.id),
-        httponly=True,
-        secure=get_settings().cookie_secure,
-        samesite="lax",
-    )
+    _set_session_cookies(response, create_session_token(user.id, db))
     return user
 
 
 @router.post("/auth/login", response_model=UserResponse)
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == str(payload.email).lower()))
-    if user is None or not verify_password(payload.password, user.password_hash):
+def login(
+    payload: LoginRequest,
+    response: Response,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    client_host = request.client.host if request.client else "unknown"
+    email = str(payload.email).lower()
+    if is_login_limited(db, client_host, email):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many login attempts")
+    user = db.scalar(select(User).where(User.email == email))
+    password_matches = verify_password(
+        payload.password,
+        user.password_hash if user is not None else DUMMY_PASSWORD_HASH,
+    )
+    succeeded = user is not None and password_matches and user.is_active
+    record_login_attempt(db, client_host, email, succeeded)
+    if user is None or not password_matches:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive")
-    response.set_cookie(
-        COOKIE_NAME,
-        create_session_token(user.id),
-        httponly=True,
-        secure=get_settings().cookie_secure,
-        samesite="lax",
-    )
+    _set_session_cookies(response, create_session_token(user.id, db))
     return user
 
 
 @router.post("/auth/logout")
-def logout(response: Response):
-    response.delete_cookie(COOKIE_NAME, samesite="lax")
+def logout(
+    response: Response,
+    codex_session: str | None = Cookie(default=None, alias=COOKIE_NAME),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if codex_session:
+        try:
+            token_payload = jwt.decode(
+                codex_session,
+                get_settings().signing_secret,
+                algorithms=["HS256"],
+            )
+            session_id = token_payload.get("jti")
+            session_record = db.get(UserSession, session_id)
+            if session_record is not None and session_record.user_id == user.id:
+                session_record.revoked_at = datetime.now(UTC)
+                db.commit()
+        except jwt.PyJWTError:
+            db.rollback()
+    response.delete_cookie(COOKIE_NAME, samesite="strict", path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, samesite="strict", path="/")
     return {"success": True}
 
 

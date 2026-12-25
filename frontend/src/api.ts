@@ -1,12 +1,26 @@
 export const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
+function csrfToken(): string | undefined {
+  return document.cookie
+    .split("; ")
+    .find((cookie) => cookie.startsWith("codex_csrf="))
+    ?.split("=")
+    .slice(1)
+    .join("=");
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = options.method?.toUpperCase() || "GET";
+  const token = csrfToken();
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...options.headers,
+      ...(token && !["GET", "HEAD", "OPTIONS"].includes(method)
+        ? { "X-CSRF-Token": token }
+        : {}),
     },
   });
   if (!response.ok) {

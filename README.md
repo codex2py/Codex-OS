@@ -34,9 +34,22 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-Copy `.env.example` to `.env` and replace development secrets before deployment.
-The default local database is SQLite. Set `CODEX_OS_DATABASE_URL` to a PostgreSQL
-connection string for production.
+Copy `.env.example` to `.env` for local development. The default local database
+is SQLite. Production requires PostgreSQL, `CODEX_OS_ENVIRONMENT=production`, a
+random `CODEX_OS_JWT_SECRET` of at least 32 characters, and
+`CODEX_OS_COOKIE_SECURE=true`. Set `CODEX_OS_CORS_ORIGINS` to the deployed
+HTTPS frontend origin(s). Never commit `.env`. Development uses an ephemeral
+signing secret, so sessions are invalidated when the backend restarts.
+
+Initialize or update the database schema after setup and whenever migrations
+change:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+The API checks database connectivity at startup but does not create or modify
+tables automatically.
 
 ## Run backend
 
@@ -70,6 +83,7 @@ Open `http://localhost:5173`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\ruff.exe check .
 cd frontend
 npm test
 npm run build
